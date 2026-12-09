@@ -35,6 +35,7 @@ jobs:
         run: |
           python3 -m unittest discover -s preflight -v
           python3 -m unittest discover -s scripts -p test_vendor_walt_gate.py -v
+          python3 -m unittest discover -s scripts -p test_boot_layer_inventory.py -v
           python3 preflight/runner.py --report preflight-evidence/static.json static --root .
       - uses: actions/upload-artifact@v4
         if: always()
@@ -309,6 +310,14 @@ jobs:
             fi
           done
           printf 'control_sha=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > compact-evidence/ci-identity.txt
+          for flavor in rd rd-full; do
+            layer="out/boot/stage/$flavor/lib/modules"
+            if [[ -d "$layer" ]]; then
+              audit_status=0
+              python3 -I scripts/boot_layer_inventory.py "$layer" > "compact-evidence/$flavor-modules.json" || audit_status=$?
+              printf '%s\t%s\n' "$flavor" "$audit_status" >> compact-evidence/module-audit-status.tsv
+            fi
+          done
           for p in boot.img boot-full.img gki/Image; do
             f="dist/$p"
             if [[ -f "$f" && ! -L "$f" ]] && [[ "$(realpath "$f")" == "$PWD/dist/"* ]]; then
