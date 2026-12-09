@@ -586,6 +586,7 @@ walt_rc=0
 bash "$ROOT/scripts/build_walt.sh" > "$LOG/walt.txt" 2>&1 || walt_rc=$?
 walt_gate_rc=0
 python3 -I "$ROOT/scripts/vendor_walt_gate.py" "$walt_rc" "$ROOT/out/waltmods" \
+    --kernel-release-file "$O/include/config/kernel.release" \
 	> "$LOG/walt-gate.json" || walt_gate_rc=$?
 if [ "$walt_gate_rc" -ne 0 ]; then
 	echo "build_vendor: WALT failed build or inventory checks (walt-gate.json)" | tee -a "$LOG/summary.txt"
