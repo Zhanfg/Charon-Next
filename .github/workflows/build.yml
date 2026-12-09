@@ -34,6 +34,7 @@ jobs:
       - name: Validate control scripts, workflows and source locks
         run: |
           python3 -m unittest discover -s preflight -v
+          python3 -m unittest discover -s scripts -p test_vendor_walt_gate.py -v
           python3 preflight/runner.py --report preflight-evidence/static.json static --root .
       - uses: actions/upload-artifact@v4
         if: always()
@@ -300,7 +301,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p compact-evidence
-          for p in SHA256SUMS gki/.config gki/kernel.release logs/toolchain-identity.txt logs/full-module-hashes.txt logs/vendor-log/walt-status.json logs/vendor-log/stage-times.tsv; do
+          for p in SHA256SUMS gki/.config gki/kernel.release logs/toolchain-identity.txt logs/full-module-hashes.txt logs/vendor-log/walt-gate.json logs/vendor-log/stages.tsv; do
             case "$p" in gki/.config) name=gki.config;; *) name="${p##*/}";; esac
             f="dist/$p"
             if [[ -f "$f" && ! -L "$f" ]] && [[ "$(realpath "$f")" == "$PWD/dist/"* ]] && [[ "$(stat -c %s "$f")" -le 2097152 ]] && iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1; then
