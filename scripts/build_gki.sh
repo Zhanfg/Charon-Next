@@ -5,6 +5,23 @@ set -e
 . "$(dirname "$0")/env.sh"
 bash "$ROOT/tools/prep_common.sh"
 bash "$ROOT/tools/config_gki.sh" "$C" "$O"
+E="$ROOT/out/preflight"
+mkdir -p "$E"
+python3 "$ROOT/preflight/runner.py" --report "$E/environment.json" environment --path "$ROOT" --min-gib 8 --require clang ld.lld rustc bindgen pahole make
+for c in MODVERSIONS GENDWARFKSYMS RUST MODULE_SIG MODULE_SIG_ALL SECURITY_SELINUX; do
+ grep -qx "CONFIG_$c=y" "$O/.config"
+done
+cp "$O/.config" "$E/final.config"
+"${KMAKE[@]}" savedefconfig > "$E/savedefconfig.log" 2>&1
+cp "$O/defconfig" "$E/canonical.defconfig"
+cp "$O/defconfig" "$E/roundtrip.config"
+"${KMAKE[@]}" KCONFIG_CONFIG="$E/roundtrip.config" olddefconfig > "$E/roundtrip.log" 2>&1
+cmp "$E/final.config" "$O/.config"
+python3 "$ROOT/preflight/runner.py" --report "$E/config.json" config --final "$E/final.config" --roundtrip "$E/roundtrip.config"
+if [ "${CHARON_PREFLIGHT_ONLY:-0}" = 1 ]; then
+ echo "GKI preflight complete; no Image or vendor modules built"
+ exit 0
+fi
 start=$(date +%s)
 # KernelSU (scripts/build_ksu_lkm.sh, against this tree) includes SELinux's generated headers
 # (flask.h, av_permissions.h) from the object tree: made first, so they are there for it
