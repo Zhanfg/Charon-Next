@@ -10,6 +10,7 @@ class LayoutTests(unittest.TestCase):
         d = Path(temp)
         for name in ("sched-walt.ko", "close.ko", "k618_load.ko"):
             (d / name).touch()
+        (d / "modules.builtin").write_text("")
         (d / "modules.load").write_text("k618_load.ko\n")
         (d / "k618_batch.load").write_text("close.ko\n")
         (d / "modules.dep").write_text(dep)
@@ -46,3 +47,19 @@ class LayoutTests(unittest.TestCase):
             d = self.fixture(t, "k618_load.ko:\nclose.ko: indirect.ko\nsched-walt.ko:\n")
             (d / "indirect.ko").symlink_to(d / "sched-walt.ko")
             self.assertEqual(inspect(d)["missing_from_load_closure"]["sample"], ["indirect.ko"])
+
+    def test_builtin_is_a_provider_not_a_missing_module(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = self.fixture(t, "k618_load.ko:\nclose.ko: drm_display_helper.ko absent.ko\nsched-walt.ko:\n")
+            (d / "modules.builtin").write_text("kernel/drivers/gpu/drm/drm_display_helper.ko\n")
+            (d / "first-stage-missing.txt").write_text("tcsrcc-tuna.ko\n")
+            (d / "second-stage-missing.txt").write_text(
+                "drm_display_helper.ko\ngovernor_msm_adreno_tz.ko\n")
+            report = inspect(d, d)
+            self.assertEqual(report["missing_from_load_closure"]["sample"], ["absent.ko"])
+            self.assertEqual(report["builtin_providers_in_load_closure"]["sample"],
+                             ["drm_display_helper.ko"])
+            self.assertEqual(report["stock_omissions"]["second"]["provided_by_kernel"]["sample"],
+                             ["drm_display_helper.ko"])
+            self.assertEqual(report["stock_omissions"]["second"]["not_in_layer_or_builtin"]["sample"],
+                             ["governor_msm_adreno_tz.ko"])

@@ -314,7 +314,13 @@ jobs:
             layer="out/boot/stage/$flavor/lib/modules"
             if [[ -d "$layer" ]]; then
               audit_status=0
-              python3 -I scripts/boot_layer_inventory.py "$layer" > "compact-evidence/$flavor-modules.json" || audit_status=$?
+              omission_dir="out/boot"
+              [[ "$flavor" != rd-full ]] || omission_dir="out/boot/full"
+              omission_args=()
+              if [[ -f "$omission_dir/first-stage-missing.txt" && -f "$omission_dir/second-stage-missing.txt" ]]; then
+                omission_args=(--stock-omissions "$omission_dir")
+              fi
+              python3 -I scripts/boot_layer_inventory.py "$layer" "${omission_args[@]}" > "compact-evidence/$flavor-modules.json" || audit_status=$?
               printf '%s\t%s\n' "$flavor" "$audit_status" >> compact-evidence/module-audit-status.tsv
             fi
           done

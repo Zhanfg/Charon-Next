@@ -33,11 +33,12 @@ def sample(values):
     return {"count": len(names), "sample": names[:LIMIT]}
 
 
-def inspect(layer):
+def inspect(layer, omissions=None):
     inventory = Counter(modname(p.name) for p in layer.iterdir()
                         if p.name.endswith(".ko") and p.is_file() and not p.is_symlink())
     if not inventory:
         raise ValueError("no packaged modules")
+    builtins = {modname(row) for row in rows(layer / "modules.builtin")}
     graph = {}
     duplicates = set()
     for line in rows(layer / "modules.dep"):
@@ -57,22 +58,37 @@ def inspect(layer):
     seen = set()
     unlisted_dependencies = set()
     missing = set()
+    reached_builtins = set()
     pending = roots[:]
     while pending:
         module = pending.pop()
         if module in seen:
             continue
         seen.add(module)
+        if module in builtins:
+            reached_builtins.add(module)
+            continue
         if module not in inventory:
             missing.add(module)
             continue
         reached.add(module)
         for dep in graph.get(module, ()):
-            if dep not in graph:
+            if dep not in graph and dep not in builtins:
                 unlisted_dependencies.add(dep)
             if dep not in seen:
                 pending.append(dep)
+    omitted = {}
+    if omissions is not None:
+        for label in ("first", "second"):
+            names = {modname(row) for row in rows(omissions / f"{label}-stage-missing.txt")}
+            omitted[label] = {
+                "provided_by_kernel": sample(names & builtins),
+                "packaged": sample(names & inventory.keys()),
+                "not_in_layer_or_builtin": sample(names - builtins - inventory.keys()),
+            }
     return {
+        "stock_omissions": omitted,
+        "builtin_providers_in_load_closure": sample(reached_builtins),
         "packaged_modules": len(inventory),
         "first_stage_entries": len(first),
         "second_stage_entries": len(late),
@@ -91,9 +107,10 @@ def inspect(layer):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("layer", type=Path)
+    parser.add_argument("--stock-omissions", type=Path)
     args = parser.parse_args()
     try:
-        report = inspect(args.layer)
+        report = inspect(args.layer, args.stock_omissions)
     except (OSError, ValueError) as exc:
         print(json.dumps({"evidence_error": str(exc)}, sort_keys=True))
         return 1
