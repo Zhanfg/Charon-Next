@@ -1,0 +1,40 @@
+{
+  "targets": [
+    {
+      "object": "fs/namespace.o",
+      "config": "CONFIG_NAMESPACES",
+      "required": true,
+      "required_definitions": []
+    },
+    {
+      "object": "net/ipv4/tcp_cubic.o",
+      "config": "CONFIG_TCP_CONG_CUBIC",
+      "required": true,
+      "required_definitions": []
+    },
+    {
+      "object": "mm/zsmalloc.o",
+      "config": "CONFIG_ZSMALLOC",
+      "required": true,
+      "required_definitions": []
+    },
+    {
+      "object": "drivers/input/joystick/xpad.o",
+      "config": "CONFIG_JOYSTICK_XPAD",
+      "required": false,
+      "required_definitions": []
+    },
+    {
+      "object": "net/core/rtnetlink.o",
+      "config": "CONFIG_NET",
+      "required": true,
+      "required_definitions": []
+    },
+    {
+      "object": "fs/overlayfs/super.o",
+      "config": "CONFIG_OVERLAY_FS",
+      "required": true,
+      "required_definitions": []
+    }
+  ]
+}

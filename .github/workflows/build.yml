@@ -6,6 +6,10 @@ name: Charon Next 6.18 Clean baseline
 on:
   workflow_dispatch:
     inputs:
+      targeted_preflight:
+        description: Compile selected objects during preflight
+        type: boolean
+        default: false
       preflight_only:
         description: Prepare sources and validate real Kconfig without building images
         type: boolean
@@ -43,6 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     env:
+      CHARON_TARGETED_PREFLIGHT: ${{ inputs.targeted_preflight && '1' || '0' }}
       CHARON_PREFLIGHT_ONLY: ${{ inputs.preflight_only && '1' || '0' }}
       CHARON_CI: '1'
       CHARON_BUILD_KSU: '0'

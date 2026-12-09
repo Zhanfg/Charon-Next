@@ -18,6 +18,9 @@ cp "$O/defconfig" "$E/roundtrip.config"
 "${KMAKE[@]}" KCONFIG_CONFIG="$E/roundtrip.config" olddefconfig > "$E/roundtrip.log" 2>&1
 cmp "$E/final.config" "$O/.config"
 python3 "$ROOT/preflight/runner.py" --report "$E/config.json" config --final "$E/final.config" --roundtrip "$E/roundtrip.config"
+if [ "${CHARON_TARGETED_PREFLIGHT:-0}" = 1 ]; then
+ python3 "$ROOT/preflight/impact.py" --source "$C" --out "$O" --config "$E/final.config" --plan "$ROOT/preflight/targets.json" --report "$E/targeted.json" -- "${KMAKE[@]}"
+fi
 if [ "${CHARON_PREFLIGHT_ONLY:-0}" = 1 ]; then
  echo "GKI preflight complete; no Image or vendor modules built"
  exit 0
