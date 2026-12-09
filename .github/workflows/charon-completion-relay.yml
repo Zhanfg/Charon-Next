@@ -1,0 +1,79 @@
+name: Charon CI completion relay
+on:
+  workflow_run:
+    workflows: ["Charon Next 6.18 Clean baseline"]
+    types: [completed]
+permissions:
+  actions: read
+  pull-requests: write
+  issues: write
+concurrency:
+  group: charon-relay-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  relay:
+    if: github.repository == 'Zhanfg/Charon-Next' && github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Relay trusted run metadata only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          RELAY_PR: ${{ vars.CHARON_COMPLETION_PR }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          
+          REPO = "Zhanfg/Charon-Next"
+          WORKFLOWS = {447090562: ".github/workflows/build.yml"}
+          BOT = 41898282
+          PR = int(os.environ.get("RELAY_PR") or "0")
+          CONCLUSIONS = {"success": "成功", "failure": "失败", "cancelled": "已取消", "timed_out": "超时",
+                         "skipped": "已跳过", "neutral": "中性", "action_required": "需处理",
+                         "startup_failure": "启动失败", "stale": "已过期"}
+          
+          def eligible(run, run_id):
+              return (
+                  run.get("id") == run_id and run.get("workflow_id") in WORKFLOWS
+                  and run.get("path", "").split("@", 1)[0] == WORKFLOWS[run["workflow_id"]]
+                  and (run.get("head_repository") or {}).get("full_name", "").lower() == REPO.lower()
+                  and (run.get("repository") or {}).get("full_name", "").lower() == REPO.lower()
+                  and run.get("status") == "completed" and run.get("conclusion") in CONCLUSIONS
+                  and type(run.get("run_attempt")) is int and run["run_attempt"] > 0
+              )
+          
+          def gh(*args):
+              out = subprocess.check_output(["gh", "api", *args], text=True, timeout=30)
+              return json.loads(out)
+          
+          def main():
+              raw = os.environ["SOURCE_RUN_ID"]
+              if PR <= 0 or not re.fullmatch(r"[1-9][0-9]{0,15}", raw):
+                  return
+              run_id = int(raw)
+              run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+              if not eligible(run, run_id):
+                  print("Source run is outside the completion relay scope.")
+                  return
+              pr = gh(f"repos/{REPO}/pulls/{PR}")
+              if pr.get("state") != "open" or pr.get("number") != PR:
+                  print("Pilot PR is not open.")
+                  return
+              marker = f"<!-- charon-ci-completed:{run_id}:{run['run_attempt']} -->"
+              endpoint = f"repos/{REPO}/issues/{PR}/comments"
+              pages = gh(endpoint + "?per_page=100", "--paginate", "--slurp")
+              if any((item.get("user") or {}).get("id") == BOT and marker in (item.get("body") or "").splitlines()
+                     for page in pages for item in page):
+                  print("Already relayed this run and attempt.")
+                  return
+              conclusion = CONCLUSIONS[run["conclusion"]]
+              body = f"构建 #{run_id} 已结束：{conclusion}（[查看运行](https://github.com/{REPO}/actions/runs/{run_id})）。\n\n{marker}"
+              comment = gh(endpoint, "-X", "POST", "-f", "body=" + body)
+              if (comment.get("user") or {}).get("id") != BOT or marker not in (comment.get("body") or "").splitlines():
+                  raise RuntimeError("posted comment identity or marker did not verify")
+              print(f"Relayed run {run_id}, attempt {run['run_attempt']}.")
+          
+          if __name__ == "__main__":
+              main()
+          PY
