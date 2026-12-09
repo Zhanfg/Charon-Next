@@ -36,6 +36,7 @@ jobs:
           python3 -m unittest discover -s preflight -v
           python3 -m unittest discover -s scripts -p test_vendor_walt_gate.py -v
           python3 -m unittest discover -s scripts -p test_boot_layer_inventory.py -v
+          python3 -m unittest discover -s scripts -p test_vendor_mkplan.py -v
           python3 preflight/runner.py --report preflight-evidence/static.json static --root .
       - uses: actions/upload-artifact@v4
         if: always()
