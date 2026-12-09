@@ -295,6 +295,34 @@ jobs:
           echo "soc modules: $(ls dist/soc/*.ko 2>/dev/null | wc -l), techpack modules: $(ls dist/tp/*.ko 2>/dev/null | wc -l)"
           du -sh dist/*
 
+      - name: Prepare compact build evidence
+        if: always() && !inputs.preflight_only
+        run: |
+          set -euo pipefail
+          mkdir -p compact-evidence
+          for p in SHA256SUMS gki/.config gki/kernel.release logs/toolchain-identity.txt logs/full-module-hashes.txt logs/vendor-log/walt-status.json logs/vendor-log/stage-times.tsv; do
+            case "$p" in gki/.config) name=gki.config;; *) name="${p##*/}";; esac
+            f="dist/$p"
+            if [[ -f "$f" && ! -L "$f" ]] && [[ "$(realpath "$f")" == "$PWD/dist/"* ]] && [[ "$(stat -c %s "$f")" -le 2097152 ]] && iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1; then
+              cp -- "$f" "compact-evidence/$name"
+            fi
+          done
+          printf 'control_sha=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > compact-evidence/ci-identity.txt
+          for p in boot.img boot-full.img gki/Image; do
+            f="dist/$p"
+            if [[ -f "$f" && ! -L "$f" ]] && [[ "$(realpath "$f")" == "$PWD/dist/"* ]]; then
+              printf '%s\t%s\n' "$p" "$(stat -c %s "$f")" >> compact-evidence/output-sizes.tsv
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always() && !inputs.preflight_only
+        with:
+          name: charon-next-evidence-${{ github.run_number }}
+          path: compact-evidence/
+          retention-days: 14
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         if: always() && !inputs.preflight_only
         with:
