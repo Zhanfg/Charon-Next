@@ -524,6 +524,11 @@ if [ -d "$ROOT/src/msm8750/drivers" ]; then
 	mkdir -p "$P1/tree/msm8750" && cp -r "$ROOT/src/msm8750/drivers" "$P1/tree/msm8750/"
 	python3 -I "$REF/k618_fix618.py" "$P1/tree/msm8750" | grep -v 'k618_fix618: 0 files changed' || true
 	python3 -I "$ROOT/scripts/vendor_fix618.py" "$P1/tree/msm8750"
+	# The newer SoC include path wins for ordinary drivers; Tuna keeps its exact
+	# SM8750 binding locally so no other driver or DT consumer is changed.
+	python3 -I "$ROOT/scripts/prepare_tuna_binding.py" \
+		"$P1/tree/msm8750/drivers/clk/qcom/tcsrcc-tuna.c" \
+		"$ROOT/src/msm8750/include/dt-bindings/clock/qcom,tcsrcc-sun.h"
 fi
 next_vendor_stage op13-build
 build "$P1" "$ST/first_stage.load:$ST/vendor_dlkm.load:$ST/system_dlkm.load" \
