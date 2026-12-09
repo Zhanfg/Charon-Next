@@ -884,6 +884,43 @@ EDITS = [
      "\t\tif (ev->props.err_cb)\t/* op13: none on a ring not allocated (scripts/oplus_fix.py) */\n"
      "\t\t\tev->props.err_cb(&evt_notify);\n"
      "\t\telse\n\t\t\tGSIERR(\"ev %u not allocated: error 0x%x ignored\\n\", log->virt_idx, err);\n"),
+    # Charon Next: reviewed JlANBA / Goldzxcbug fixes, exact OEM anchors checked.
+    ('ipa_v3/rmnet_ipa.c',
+     '#define MAX_NUM_OF_MUX_CHANNEL  15 /* max mux channels */\n',
+     '#define MAX_NUM_OF_MUX_CHANNEL  32 /* op13: ColorOS 17 uses rmnet_data0..16 + r_rmnet_data0..3 '
+     '(scripts/oplus_fix.py) */\n'),
+    ('oplus_vnet/oplus_vnet.c',
+     '\trtnl_lock();\n'
+     '\tret = __rtnl_link_register(&ovnet_link_ops);\n'
+     '\tif (ret) {\n'
+     '\t\trtnl_unlock();\n'
+     '\t\tlogk("rtnl_link_register failed! %d", ret);\n'
+     '\t\treturn -1;\n'
+     '\t}\n'
+     '\tret = init_ovnet_dev_all();\n'
+     '\tif (ret) {\n'
+     '\t\t__rtnl_link_unregister(&ovnet_link_ops);\n'
+     '\t\trtnl_unlock();\n'
+     '\t\tlogk("init default ovnet device failed! %d", ret);\n'
+     '\t\treturn -1;\n'
+     '\t}\n'
+     '\trtnl_unlock();\n',
+     '\tret = rtnl_link_register(&ovnet_link_ops);\n'
+     '\tif (ret) {\n'
+     '\t\tlogk("rtnl_link_register failed! %d", ret);\n'
+     '\t\treturn -1;\n'
+     '\t}\n'
+     '\trtnl_lock();\n'
+     '\tret = init_ovnet_dev_all();\n'
+     '\trtnl_unlock();\n'
+     '\tif (ret) {\n'
+     '\t\trtnl_link_unregister(&ovnet_link_ops);\n'
+     '\t\tlogk("init default ovnet device failed! %d", ret);\n'
+     '\t\treturn -1;\n'
+     '\t}\n'),
+    ('wlan/platform/inc/cnss2.h',
+     '\tvoid (*update_status)(struct pci_dev *pdev, uint32_t status);\n',
+     '\tvoid (*update_status)(struct pci_dev *pdev,\n\t\t\t      enum cnss_driver_status status);\n'),
 ]
 
 
