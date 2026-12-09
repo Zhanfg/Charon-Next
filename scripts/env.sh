@@ -11,12 +11,17 @@ J=${JOBS:-$(nproc)}
 for CLANG_DIR in "$ROOT/toolchain/clang-r584948c/bin" /usr/lib/llvm-22/bin; do
 	[ -x "$CLANG_DIR/clang" ] && { PATH=$CLANG_DIR:$PATH; break; }
 done
+if [ "${CHARON_CI:-0}" = 1 ]; then
+	[ "$(command -v clang)" = /usr/lib/llvm-22/bin/clang ] || { echo "unexpected clang path"; exit 1; }
+	clang --version | grep -qE 'clang version 22[.]' || exit 1
+fi
 # ccache in front of clang only (as `clang` on PATH: ccache finds the real one behind it)
 if [ "${USE_CCACHE:-1}" = 1 ] && command -v ccache > /dev/null; then
 	mkdir -p "$ROOT/toolchain/ccache-bin"
 	ln -sfn "$(command -v ccache)" "$ROOT/toolchain/ccache-bin/clang"
 	PATH=$ROOT/toolchain/ccache-bin:$PATH
-	export CCACHE_BASEDIR=$ROOT CCACHE_NOHASHDIR=1 CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime
+	unset CCACHE_NOHASHDIR CCACHE_SLOPPINESS
+	export CCACHE_BASEDIR="$ROOT" CCACHE_COMPILERCHECK=content
 fi
 export PATH
 export KBUILD_BUILD_HOST=build-host KBUILD_BUILD_USER=build-user KBUILD_BUILD_VERSION=1

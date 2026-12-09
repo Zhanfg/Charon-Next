@@ -30,13 +30,7 @@ if ! grep -q 'k618: a zone without a sensor' $TO; then
 	echo "thermal zones without a sensor skipped"
 fi
 
-# netlink extended permissions off: the ROM's sepolicy was written for 6.6, which had none
-SE=$C/security/selinux/include/security.h
-if ! grep -q 'k618: the old netlink checks' $SE; then
-	perl -0pi -e 's|static inline bool selinux_policycap_netlink_xperm\(void\)\n\{\n\treturn READ_ONCE\(\n\t\tselinux_state.policycap\[POLICYDB_CAP_NETLINK_XPERM\]\);\n\}|static inline bool selinux_policycap_netlink_xperm(void)\n{\n\t/* k618: the old netlink checks, as 6.6 */\n\treturn false;\n}|' $SE
-	grep -q 'k618: the old netlink checks' $SE || { echo "selinux: edit failed"; exit 1; }
-	echo "netlink extended permissions off"
-fi
+# Keep the ACK SELinux policy capability; investigate actual ROM policy conflicts.
 
 # vendor SMMU fault handlers on domains that already carry the DMA API's cookie. Only where the
 # handler shares the cookie's union (IOMMU_COOKIE_FAULT_HANDLER): android17-6.18-lts keeps it in
@@ -53,18 +47,9 @@ elif ! grep -q 'k618: the handler of a domain' $IO; then
 	echo "vendor SMMU fault handler kept in the domain's vendor data"
 fi
 
-# op13_modload_tolerate=1 on the command line: a module that fails to load is logged and answered as
-# loaded. Android's first-stage init ends the boot at the first module it cannot insmod, and with
-# androidboot.load_modules_parallel (this phone's bootconfig) a tolerating module of its own could
-# not be guaranteed to load first; in the kernel it is there from the start.
+# Preserve actual module load errors.
 MM=$C/kernel/module/main.c
-if ! grep -q 'op13_modload_tolerate' $MM; then
-	perl -0pi -e 's#(SYSCALL_DEFINE3\(init_module, void __user \*, umod,\n)#/*\n * op13: op13_modload_tolerate=1 -- a failed load is reported and answered as loaded, so that a\n * bring-up boot gets past modules that do not load yet (tools/prep_common.sh)\n */\nstatic bool op13_modload_tolerate;\ncore_param(op13_modload_tolerate, op13_modload_tolerate, bool, 0644);\n\nstatic int op13_tolerate(int err, struct file *file)\n{\n\tif (err >= 0 \|\| err == -EEXIST \|\| !op13_modload_tolerate)\n\t\treturn err;\n\tif (err == -ENOEXEC)\t/* built for another kernel: the loader names it already */\n\t\treturn 0;\n\tif (file)\n\t\tpr_emerg("op13: %pD did not load (%d), answered as loaded\\n", file, err);\n\telse\n\t\tpr_emerg("op13: init_module did not load (%d), answered as loaded\\n", err);\n\treturn 0;\n}\n\n$1#' $MM
-	perl -0pi -e 's#\treturn load_module\(&info, uargs, 0\);\n\}\n\nstruct idempotent \{#\treturn op13_tolerate(load_module(&info, uargs, 0), NULL);\n}\n\nstruct idempotent {#' $MM
-	perl -0pi -e 's#\treturn idempotent_init_module\(fd_file\(f\), uargs, flags\);\n\}#\treturn op13_tolerate(idempotent_init_module(fd_file(f), uargs, flags), fd_file(f));\n}#' $MM
-	[ "$(grep -c 'op13_tolerate(' $MM)" = 3 ] || { echo "module load tolerance: edit failed"; exit 1; }
-	echo "module load tolerance (op13_modload_tolerate) added"
-fi
+
 # A module built for another kernel (the phone's 6.6 vendor_dlkm ones, which Android's second stage
 # tries again for every device) is named the first 20 times, then counted: 1,700 such lines pushed
 # the first 2.7 s of test-26's boot out of the 256 KB ramoops log. Ours are built against this

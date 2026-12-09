@@ -1,4 +1,4 @@
-name: build
+name: Charon Next 6.18 Clean baseline
 
 # Started by hand only (gh workflow run build.yml --ref <branch>): every build is tested from dev,
 # and main only gets what was already built and tested there, so a push to main building it again
@@ -13,19 +13,22 @@ on:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 9G
-      CCACHE_COMPRESS: 'true'
+      CHARON_CI: '1'
+      CHARON_BUILD_KSU: '0'
+      CCACHE_COMPILERCHECK: content
+      CCACHE_COMPRESS: 'true' 
       OP13_LOGGER: ${{ inputs.logger && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |
@@ -47,7 +50,7 @@ jobs:
           # kernel builds with either, and every module is ours); Ubuntu 24.04 only has up to 19, and
           # googlesource serves the r584948c archive too slowly for every run (a54c64a)
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc > /dev/null
-          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm-22.list > /dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" | sudo tee /etc/apt/sources.list.d/llvm-22.list > /dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq bc bison flex libssl-dev libelf-dev libdw-dev zlib1g-dev cmake cpio lz4 zstd \
             ccache kmod python3 clang-22 lld-22 llvm-22
@@ -82,15 +85,79 @@ jobs:
       - name: Sources
         run: bash scripts/fetch.sh
 
-      - name: Restore ccache
+      - name: Record toolchain identity
+        id: toolchain
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          {
+            /usr/lib/llvm-22/bin/clang --version
+            /usr/lib/llvm-22/bin/ld.lld --version
+            rustc --version --verbose
+            bindgen --version
+            pahole --version
+            ccache --version
+            dpkg-query -W clang-22 lld-22 llvm-22
+            sha256sum /usr/lib/llvm-22/bin/clang /usr/lib/llvm-22/bin/ld.lld /usr/lib/llvm-22/bin/llvm-ar /usr/lib/llvm-22/bin/llvm-strip
+            sha256sum "$(rustup which rustc)" "$(command -v bindgen)" "$(command -v pahole)"
+            find /usr/lib/llvm-22/lib -maxdepth 1 -name 'libclang.so*' -print0 | sort -z | xargs -0 -r sha256sum
+            ldd /usr/lib/llvm-22/bin/clang | awk '/=> \/.* / {print $3}' | sort -u | xargs -r sha256sum
+          } > out/toolchain-identity.txt
+          grep -q 'clang version 22[.]' out/toolchain-identity.txt
+          sha256sum out/toolchain-identity.txt
+          echo "fingerprint=$(sha256sum out/toolchain-identity.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "recipe=$(git ls-files -z scripts tools device | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore GKI object cache
         uses: actions/cache/restore@v4
         with:
-          path: .ccache
-          key: ccache-${{ github.run_id }}
-          restore-keys: ccache-
+          path: .ccache-gki
+          key: next-gki-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ steps.toolchain.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            next-gki-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ steps.toolchain.outputs.recipe }}-
+            next-gki-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-
 
       - name: Build GKI kernel
-        run: bash scripts/build_gki.sh
+        id: gki
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache-gki
+          CCACHE_MAXSIZE: 2G
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          ccache -z
+          /usr/bin/time -v -o out/gki-time.txt bash scripts/build_gki.sh
+          ccache -s | tee out/gki-cache-stats.txt
+          ccache --show-config > out/gki-cache-config.txt
+          for c in MODVERSIONS GENDWARFKSYMS RUST MODULE_SIG MODULE_SIG_ALL SECURITY_SELINUX; do
+            grep -qx "CONFIG_$c=y" out/gki/.config
+          done
+          if grep -q 'op13_modload_tolerate' src/common/kernel/module/main.c; then exit 1; fi
+
+      - name: Save GKI object cache
+        if: steps.gki.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache-gki
+          key: next-gki-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ steps.toolchain.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Restore vendor object cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache-vendor
+          key: next-vendor-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ steps.toolchain.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            next-vendor-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ steps.toolchain.outputs.recipe }}-
+            next-vendor-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-
+
+      - name: Select vendor cache
+        id: vendorcache
+        run: |
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache-vendor"
+          export CCACHE_MAXSIZE=4G
+          mkdir -p "$CCACHE_DIR"
+          ccache -z
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          echo "CCACHE_MAXSIZE=$CCACHE_MAXSIZE" >> "$GITHUB_ENV"
 
       - name: Build SoC modules (sun)
         id: soc
@@ -131,24 +198,19 @@ jobs:
         continue-on-error: true
         run: bash scripts/build_bootimg.sh
 
-      # the official KernelSU as a module for this kernel (scripts/build_ksu_lkm.sh), released with
-      # the image
-      - name: KernelSU module
-        id: ksulkm
-        continue-on-error: true
-        run: bash scripts/build_ksu_lkm.sh
-
-      - name: Save ccache
-        if: always()
+      - name: Save vendor object cache
+        if: ${{ !cancelled() && steps.vendorcache.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
-          path: .ccache
-          key: ccache-${{ github.run_id }}
+          path: .ccache-vendor
+          key: next-vendor-strict-v1-${{ steps.toolchain.outputs.fingerprint }}-${{ steps.toolchain.outputs.recipe }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Collect
         if: always()
         run: |
-          ccache -s || true
+          mkdir -p out
+          ccache -s > out/vendor-cache-stats.txt 2>&1 || true
+          ccache --show-config > out/vendor-cache-config.txt 2>&1 || true
           mkdir -p dist/gki dist/soc dist/logs
           cp out/gki/arch/arm64/boot/Image out/gki/.config out/gki/Module.symvers \
             out/gki/include/config/kernel.release dist/gki/ 2>/dev/null || true
@@ -171,9 +233,12 @@ jobs:
           cp out/*.log out/*.txt dist/logs/ 2>/dev/null || true
           cp out/soc-kconfig/.config dist/logs/soc.config 2>/dev/null || true
           cp out/boot/*.img dist/ 2>/dev/null || true
-          cp out/ksu-lkm/android17-6.18_kernelsu.ko dist/ 2>/dev/null || true
-          cp out/ksu-lkm/*.log dist/logs/ 2>/dev/null || true
           cp out/boot/*.txt out/boot/*.log out/boot/depmod.err dist/logs/ 2>/dev/null || true
+          if [ -d out/boot/stage/rd-full/lib/modules ]; then
+            (cd out/boot/stage/rd-full/lib/modules; find . -maxdepth 1 -type f -name '*.ko' -print0 | sort -z | xargs -0 -r sha256sum) > dist/logs/full-module-hashes.txt
+          fi
+          printf '%s\n' 'Research candidate only; no independent OnePlus 13 device acceptance. Do not flash.' > dist/DO_NOT_FLASH.txt
+          (cd dist; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum) > dist/SHA256SUMS
           cp -r out/boot/stage/rd/lib/modules dist/layer-modules 2>/dev/null && rm -f dist/layer-modules/*.ko || true
           echo "soc modules: $(ls dist/soc/*.ko 2>/dev/null | wc -l), techpack modules: $(ls dist/tp/*.ko 2>/dev/null | wc -l)"
           du -sh dist/*
@@ -181,7 +246,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: op13-618-${{ github.run_number }}
+          name: charon-next-unvalidated-${{ github.run_number }}
           path: dist/
           retention-days: 14
 
@@ -197,10 +262,16 @@ jobs:
           for s in "SoC modules=${{ steps.soc.outcome }}" "techpack modules=${{ steps.tp.outcome }}" \
               "OnePlus boot modules=${{ steps.oplus.outcome }}" "OnePlus extra modules=${{ steps.extra.outcome }}" \
               "OnePlus drivers and WALT=${{ steps.vendor.outcome }}" "display driver=${{ steps.display.outcome }}" \
-              "boot image=${{ steps.bootimg.outcome }}" "KernelSU module=${{ steps.ksulkm.outcome }}"; do
+              "boot image=${{ steps.bootimg.outcome }}"; do
             [ "${s#*=}" = success ] || { echo "::error::${s%%=*}: ${s#*=}"; fail=1; }
           done
           [ -f dist/boot-full.img ] || { echo "::error::no boot-full.img"; fail=1; }
-          [ -f dist/android17-6.18_kernelsu.ko ] || { echo "::error::no android17-6.18_kernelsu.ko"; fail=1; }
+          [ "${{ steps.gki.outcome }}" = success ] || { echo "::error::GKI failed"; fail=1; }
+          [ -s dist/logs/crc.txt ] || { echo "::error::missing CRC evidence"; fail=1; }
+          if [ -s dist/logs/vendor-dropped.txt ]; then echo "::error::modules dropped due to CRC mismatch"; fail=1; fi
+          if [ -f dist/boot-full.img ]; then
+            [ "$(stat -c %s dist/boot-full.img)" -le 100663296 ] || fail=1
+          fi
+          [ -s dist/logs/full-module-hashes.txt ] || fail=1
           [ -z "$fail" ] && echo "every step built; boot-full.img is there"
           [ -z "$fail" ]

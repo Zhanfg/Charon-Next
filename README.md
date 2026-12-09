@@ -1,20 +1,20 @@
-# OnePlus 13 · Linux 6.18
+# Charon Next · OnePlus 13 · Linux 6.18
 
 A port of Google's Android Common Kernel **6.18** to the **OnePlus 13** (Snapdragon 8 Elite, SM8750 / `sun`), with all of the phone's vendor drivers rebuilt for 6.18.
 
-**Status:** boots to ColorOS 16 and 17 with everything tested working. Latest build: **test-76** (2026-12-08) on 6.18.65, with no bugs reported; it can be flashed as well as run with `fastboot boot`. Builds are test releases.
+**Charon Next status:** independent clean candidate; no device validation yet. Upstream test-76 reports ColorOS 16/17 testing. Those reports are not Charon acceptance. Actual module-load errors and ACK SELinux policy capability are retained. See [build notes](docs/CHARON-NEXT.md).
 
 | | |
 |:--|:--|
 | **Device** | OnePlus 13 (SM8750) |
 | **Tested ROMs** | ColorOS 16.0.10 CN (stock kernel `6.6.118-android15-8`) and ColorOS 17 |
 | **Kernel** | ACK `android17-6.18-lts` at 6.18.65, built with LLVM 22 |
-| **Root** | Official [KernelSU](https://github.com/tiann/KernelSU) as a loadable module (LKM) |
-| **Downloads** | [Releases](https://github.com/palazik/op13_kernel_6.18/releases) |
+| **Root** | Clean: no root module built or bundled |
+| **Downloads** | [Upstream releases (reference only)](https://github.com/palazik/op13_kernel_6.18/releases) |
 
 ## Features
 
-Everything below works on test-76, on ColorOS 16 and 17.
+The following are upstream test-76 reports, not Charon Next acceptance results.
 
 - **Display and touch** — the OnePlus 13's own display driver with OnePlus' display extension: brightness, AOD and full-screen AOD
 - **GPU** — Adreno 830, the OnePlus 13's GPU configuration, with GPU frequency scaling (`msm-adreno-tz`); screenshots and screen effects work
@@ -30,7 +30,7 @@ Everything below works on test-76, on ColorOS 16 and 17.
 
 ## Known issues
 
-- No bugs reported on test-76.
+- Charon Next is not yet device-tested. Upstream test-76 reports no known bugs.
 
 Each release's notes list what changed and anything known to be broken in that build.
 

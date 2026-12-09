@@ -58,9 +58,10 @@ BASE="printk.devkmsg=on log_buf_len=16M sysctl.kernel.panic_on_oops=0 panic=5 in
 # msm_drm.k618_bl_level=1433: the brightness the panel comes up with (the OnePlus 13 panels' own
 # default, oplus,dsi-brightness-default-level 0x599 of 0xffe). Without OnePlus' unpublished display
 # extension it stayed at full brightness (test-56)
-FULL="op13_modload_tolerate=1 driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 $BASE"
+FULL="driver_async_probe=synaptics_tcm_spi,synaptics_tcm_hbp oplus_bsp_synaptics_tcm2.async_probe=1 msm_drm.k618_bl_level=1433 $BASE"
 [ "$LOGGER" = 1 ] && FULL="op13_deadline=60 op13_hold_reboot=1 $FULL panic=0"
 CMDLINE=${CMDLINE:-$FULL}
+case "$CMDLINE" in *op13_modload_tolerate*) echo "legacy module-error suppression is not supported"; exit 1;; esac
 echo "build_bootimg: logger $([ "$LOGGER" = 1 ] && echo on || echo off)"
 [ -f "$O/Module.symvers" ] || { echo "build_bootimg: build the kernel first"; exit 1; }
 # an image without the SoC modules cannot get past the first stage: none at all, rather than one
@@ -189,7 +190,7 @@ python3 -I "$ROOT/scripts/mklists.py" "$T/rd-full/lib/modules" "$ST" "$B/full" "
 echo "build_bootimg: layer $(du -h "$B/initramfs.cpio" | cut -f1) uncompressed"
 cp "$O/Module.symvers" "$B/Module.symvers.before"
 # diag-nolayer.img: the same kernel without our modules, loading the phone's 6.6 ones (which it
-# refuses, without op13_modload_tolerate): first-stage init gives up and reboots on its own within a
+# refuses): first-stage init gives up and reboots on its own within a
 # minute or so -- if the kernel itself gets that far. It stays on the logo only if it does not.
 python3 "$ROOT/src/mkbootimg/mkbootimg.py" --header_version 4 --kernel "$O/arch/arm64/boot/Image" \
 	--cmdline "$BASE" -o "$B/diag-nolayer.img"
@@ -212,7 +213,7 @@ relink() {	# relink <initramfs> <image>
 		|| { echo "build_bootimg: the layer is not zstd-compressed"; exit 1; }
 	local size; size=$(stat -c %s "$2")
 	echo "build_bootimg: $(basename "$2") $size bytes (boot partition $BOOT_PART)"
-	[ "$size" -le "$BOOT_PART" ] || echo "::warning::$(basename "$2") is larger than the 96 MB boot partition: fastboot boot only"
+	[ "$size" -le "$BOOT_PART" ] || { echo "::error::$(basename "$2") exceeds the 96 MiB boot partition"; exit 1; }
 }
 relink "$B/initramfs-full.cpio" "$B/boot-full.img"
 relink "$B/initramfs.cpio" "$B/boot.img"

@@ -21,6 +21,7 @@ INPUTS=(
 fetch() {
 	local path=$1 url=$2 rev=$3
 	if [ -d "$path/.git" ] && git -C "$path" rev-parse -q --verify HEAD > /dev/null; then
+		[ "$(git -C "$path" rev-parse HEAD)" = "$rev" ] || { echo "source pin mismatch: $path"; return 1; }
 		echo "$path: present ($(git -C "$path" rev-parse --short HEAD))"
 		return
 	fi
@@ -29,6 +30,7 @@ fetch() {
 	git -C "$path" remote add origin "$url" 2> /dev/null || true
 	git -C "$path" fetch -q --depth 1 --no-tags origin "$rev"
 	git -C "$path" -c advice.detachedHead=false checkout -q FETCH_HEAD
+	[ "$(git -C "$path" rev-parse HEAD)" = "$rev" ] || { echo "source pin mismatch: $path"; return 1; }
 	echo "$path: $(git -C "$path" rev-parse --short HEAD)"
 }
 
@@ -42,6 +44,7 @@ MSM8750_DIRS="include drivers/soc/qcom/dcvs drivers/leds/fan drivers/leds/aw210x
 fetch_sparse() {
 	local path=$1 url=$2 rev=$3
 	if [ -d "$path/.git" ] && git -C "$path" rev-parse -q --verify HEAD > /dev/null; then
+		[ "$(git -C "$path" rev-parse HEAD)" = "$rev" ] || { echo "source pin mismatch: $path"; return 1; }
 		echo "$path: present ($(git -C "$path" rev-parse --short HEAD))"
 		return
 	fi
@@ -51,6 +54,7 @@ fetch_sparse() {
 	git -C "$path" sparse-checkout set --no-cone $(for d in $MSM8750_DIRS; do echo "/$d"; done)
 	git -C "$path" fetch -q --depth 1 --no-tags --filter=blob:none origin "$rev"
 	git -C "$path" -c advice.detachedHead=false checkout -q FETCH_HEAD
+	[ "$(git -C "$path" rev-parse HEAD)" = "$rev" ] || { echo "source pin mismatch: $path"; return 1; }
 	echo "$path: $(git -C "$path" rev-parse --short HEAD) (sparse)"
 }
 fetch_sparse src/msm8750 https://github.com/OnePlusOSS/android_kernel_oneplus_sm8750.git \
@@ -78,8 +82,11 @@ fetch_ksu() {
 	git -C "$path" -c advice.detachedHead=false checkout -q "$KSU_REV"
 	echo "$path: $(git -C "$path" rev-parse --short HEAD) ($(git -C "$path" describe --tags))"
 }
-fetch_ksu &
-ksu_pid=$!
+ksu_pid=
+if [ "${CHARON_BUILD_KSU:-1}" = 1 ]; then
+	fetch_ksu &
+	ksu_pid=$!
+fi
 
 pids=()
 for item in "${INPUTS[@]}"; do
@@ -87,7 +94,19 @@ for item in "${INPUTS[@]}"; do
 	fetch "$path" "$url" "$rev" &
 	pids+=($!)
 done
-for p in "${pids[@]}" "$msm_pid" "$ksu_pid"; do wait "$p"; done
+failed=0
+for p in "${pids[@]}" "$msm_pid" ${ksu_pid:+"$ksu_pid"}; do
+	wait "$p" || failed=1
+done
+[ "$failed" = 0 ] || exit 1
+mkdir -p out
+{
+	for item in "${INPUTS[@]}"; do
+		IFS='|' read -r path url rev <<< "$item"
+		printf '%s\t%s\t%s\n' "$path" "$(git -C "$path" rev-parse HEAD)" "$(git -C "$path" rev-parse HEAD^{tree})"
+	done
+	printf 'src/msm8750\t%s\t%s\n' "$(git -C src/msm8750 rev-parse HEAD)" "$(git -C src/msm8750 rev-parse HEAD^{tree})"
+} > out/source-pins.txt
 
 # the reference's 6.18 SoC integration (6.12 -> 6.18 fixes, plus kalama, which sun does not use)
 SOC=src/soc
@@ -97,6 +116,8 @@ if [ "$(git -C $SOC log -1 --format=%s)" != "Apply reference 6.18 SoC integratio
 	[ "$(git -C $SOC write-tree)" = "$want" ] || { echo "fetch: SoC tree differs from the reference"; exit 1; }
 	git -C $SOC -c user.name=op13-port -c user.email=op13-port@localhost commit -q -m "Apply reference 6.18 SoC integration"
 fi
+[ "$(git -C "$SOC" rev-parse HEAD^{tree})" = "$want" ] || exit 1
+printf 'src/soc-integrated\t%s\t%s\n' "$(git -C "$SOC" rev-parse HEAD)" "$want" >> out/source-pins.txt
 echo "src/soc: reference integration $(git -C $SOC rev-parse --short HEAD) (tree $want)"
 
 # The SoC repo's include/ has links into OnePlus' tree by OnePlus' layout (vendor/oplus beside the
