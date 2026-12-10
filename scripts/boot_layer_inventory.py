@@ -66,6 +66,47 @@ def collision_details(inventory, first, late, dep_rows, dep_uses):
     return result
 
 
+def exact_closure(roots, inventory, builtins, graph, normal_inventory):
+    """Inventory the staged spelling, without guessing which alias can load."""
+    reached, seen, missing, alias_only = set(), set(), set(), set()
+    without_row, ambiguous, builtin_providers = set(), set(), set()
+    pending = list(roots)
+    while pending:
+        filename = pending.pop()
+        if filename in seen:
+            continue
+        seen.add(filename)
+        if filename not in inventory:
+            if filename in builtins:
+                builtin_providers.add(filename)
+            elif modname(filename) in normal_inventory:
+                alias_only.add(filename)
+            else:
+                missing.add(filename)
+            continue
+        reached.add(filename)
+        matches = graph.get(filename, ())
+        if not matches:
+            without_row.add(filename)
+        elif len(matches) != 1:
+            ambiguous.add(filename)
+        else:
+            pending.extend(matches[0])
+    return reached, {
+        "packaged": sample(reached),
+        "builtin_providers": sample(builtin_providers),
+        "normalized_spelling_only": sample(alias_only),
+        "missing_exact_file": sample(missing),
+        "without_exact_dependency_row": sample(without_row),
+        "ambiguous_exact_dependency_rows": sample(ambiguous),
+    }
+
+
+def basename(token):
+    modname(token)
+    return token.rsplit("/", 1)[-1]
+
+
 def inspect(layer, omissions=None, tracked=()):
     if len(tracked) > LIMIT:
         raise ValueError("too many tracked modules")
@@ -76,7 +117,10 @@ def inspect(layer, omissions=None, tracked=()):
     inventory = {name: len(paths) for name, paths in locations.items()}
     if not inventory:
         raise ValueError("no packaged modules")
-    builtins = {modname(row) for row in rows(layer / "modules.builtin")}
+    builtin_files = {basename(row) for row in rows(layer / "modules.builtin")}
+    builtins = {modname(row) for row in builtin_files}
+    exact_files = {p.name for paths in locations.values() for p in paths}
+    exact_graph = defaultdict(list)
     graph = {}
     duplicates = set()
     dep_rows = Counter()
@@ -86,8 +130,11 @@ def inspect(layer, omissions=None, tracked=()):
         if not sep:
             raise ValueError("missing modules.dep delimiter")
         module = modname(source.strip())
-        dep_rows[source.strip().rsplit("/", 1)[-1]] += 1
-        dep_uses.update(d.rsplit("/", 1)[-1] for d in dependencies.split())
+        source_file = basename(source.strip())
+        edge_files = tuple(basename(d) for d in dependencies.split())
+        dep_rows[source_file] += 1
+        dep_uses.update(edge_files)
+        exact_graph[source_file].append(edge_files)
         if module in graph:
             duplicates.add(module)
         graph.setdefault(module, set()).update(modname(d) for d in dependencies.split())
@@ -97,6 +144,10 @@ def inspect(layer, omissions=None, tracked=()):
     late = [modname(s) for s in late_rows]
     first_exact = Counter(s.rsplit("/", 1)[-1] for s in first_rows)
     late_exact = Counter(s.rsplit("/", 1)[-1] for s in late_rows)
+    first_reached, first_exact_closure = exact_closure(
+        first_exact, exact_files, builtin_files, exact_graph, inventory.keys() | builtins)
+    _, late_exact_closure = exact_closure(late_exact, exact_files, builtin_files,
+                                          exact_graph, inventory)
     if not first:
         raise ValueError("empty first-stage load list")
     roots = first + late
@@ -143,6 +194,12 @@ def inspect(layer, omissions=None, tracked=()):
         }
     return {
         "tracked_modules": tracked_details,
+        "exact_filename_closure": {
+            "first_stage": first_exact_closure,
+            "second_stage": late_exact_closure,
+            "second_stage_roots_reached_from_first": sample(first_reached & late_exact.keys()),
+            "scope": "staged filenames and depmod rows only; no runtime alias resolution",
+        },
         "stock_omissions": omitted,
         "builtin_providers_in_load_closure": sample(reached_builtins),
         "packaged_modules": len(inventory),
