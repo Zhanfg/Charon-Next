@@ -66,7 +66,9 @@ def collision_details(inventory, first, late, dep_rows, dep_uses):
     return result
 
 
-def inspect(layer, omissions=None):
+def inspect(layer, omissions=None, tracked=()):
+    if len(tracked) > LIMIT:
+        raise ValueError("too many tracked modules")
     locations = defaultdict(list)
     for p in layer.iterdir():
         if p.name.endswith(".ko") and p.is_file() and not p.is_symlink():
@@ -130,7 +132,17 @@ def inspect(layer, omissions=None):
                 "packaged": sample(names & inventory.keys()),
                 "not_in_layer_or_builtin": sample(names - builtins - inventory.keys()),
             }
+    tracked_details = {}
+    for name in sorted({modname(n) for n in tracked}):
+        tracked_details[name] = {
+            "files": sample(p.name for p in locations.get(name, ())),
+            "first_stage_entries": first.count(name),
+            "second_stage_entries": late.count(name),
+            "reachable_in_static_load_closure": name in reached or name in reached_builtins,
+            "dependencies_per_depmod": sample(graph.get(name, ())),
+        }
     return {
+        "tracked_modules": tracked_details,
         "stock_omissions": omitted,
         "builtin_providers_in_load_closure": sample(reached_builtins),
         "packaged_modules": len(inventory),
@@ -155,9 +167,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("layer", type=Path)
     parser.add_argument("--stock-omissions", type=Path)
+    parser.add_argument("--track", action="append", default=[], metavar="MODULE.ko")
     args = parser.parse_args()
     try:
-        report = inspect(args.layer, args.stock_omissions)
+        report = inspect(args.layer, args.stock_omissions, args.track)
     except (OSError, ValueError) as exc:
         print(json.dumps({"evidence_error": str(exc)}, sort_keys=True))
         return 1

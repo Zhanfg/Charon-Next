@@ -81,3 +81,20 @@ class LayoutTests(unittest.TestCase):
                              ["drm_display_helper.ko"])
             self.assertEqual(report["stock_omissions"]["second"]["not_in_layer_or_builtin"]["sample"],
                              ["governor_msm_adreno_tz.ko"])
+
+    def test_tracked_distinguishes_held_from_batch_and_dependency(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = self.fixture(t, "k618_load.ko:\nclose.ko: /lib/modules/sched-walt.ko\n"
+                                "sched-walt.ko:\n")
+            (d / "held.ko").touch()
+            tracked = ("close.ko", "sched-walt.ko", "held.ko", "absent.ko")
+            report = inspect(d, tracked=tracked)["tracked_modules"]
+            self.assertEqual(report["close.ko"]["second_stage_entries"], 1)
+            self.assertEqual(report["close.ko"]["dependencies_per_depmod"]["sample"],
+                             ["sched_walt.ko"])
+            self.assertEqual(report["sched_walt.ko"]["first_stage_entries"], 0)
+            self.assertEqual(report["sched_walt.ko"]["second_stage_entries"], 0)
+            self.assertTrue(report["sched_walt.ko"]["reachable_in_static_load_closure"])
+            self.assertFalse(report["held.ko"]["reachable_in_static_load_closure"])
+            self.assertEqual(report["held.ko"]["files"]["sample"], ["held.ko"])
+            self.assertEqual(report["absent.ko"]["files"]["count"], 0)

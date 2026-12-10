@@ -321,7 +321,9 @@ jobs:
               if [[ -f "$omission_dir/first-stage-missing.txt" && -f "$omission_dir/second-stage-missing.txt" ]]; then
                 omission_args=(--stock-omissions "$omission_dir")
               fi
-              python3 -I scripts/boot_layer_inventory.py "$layer" "${omission_args[@]}" > "compact-evidence/$flavor-modules.json" || audit_status=$?
+              python3 -I scripts/boot_layer_inventory.py "$layer" "${omission_args[@]}" \
+                --track tms_device_modules.ko --track oplus_nfc.ko \
+                > "compact-evidence/$flavor-modules.json" || audit_status=$?
               printf '%s\t%s\n' "$flavor" "$audit_status" >> compact-evidence/module-audit-status.tsv
             fi
           done
