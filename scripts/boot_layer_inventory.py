@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Summarize the actual boot ramdisk module inventory without loading it."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ NAME = re.compile(r"[A-Za-z0-9_.+-]+\.ko")
 MAX_ROWS = 20000
 MAX_TEXT = 2 * 1024 * 1024
 LIMIT = 64
+COLLISION_HASH_BUDGET = 32 * 1024 * 1024
 
 
 def modname(token):
@@ -33,24 +35,66 @@ def sample(values):
     return {"count": len(names), "sample": names[:LIMIT]}
 
 
+def collision_details(inventory, first, late, dep_rows, dep_uses):
+    budget = COLLISION_HASH_BUDGET
+    result = {}
+    for normal in sorted(n for n, paths in inventory.items() if len(paths) > 1)[:LIMIT]:
+        paths = sorted(inventory[normal])
+        candidates = []
+        for path in paths[:LIMIT]:
+            size = path.stat().st_size
+            digest = None
+            if size <= budget:
+                h = hashlib.sha256()
+                with path.open("rb") as fp:
+                    remaining = size
+                    for data in iter(lambda: fp.read(min(remaining, 1024 * 1024)), b""):
+                        h.update(data)
+                        remaining -= len(data)
+                    if remaining or fp.read(1):
+                        raise ValueError("packaged module changed while hashing")
+                budget -= size
+                digest = h.hexdigest()
+            candidates.append({
+                "file": path.name, "bytes": size, "sha256": digest,
+                "first_stage_entries": first[path.name],
+                "second_stage_entries": late[path.name],
+                "dependency_rows": dep_rows[path.name],
+                "dependency_references": dep_uses[path.name],
+            })
+        result[normal] = {"file_count": len(paths), "candidates": candidates}
+    return result
+
+
 def inspect(layer, omissions=None):
-    inventory = Counter(modname(p.name) for p in layer.iterdir()
-                        if p.name.endswith(".ko") and p.is_file() and not p.is_symlink())
+    locations = defaultdict(list)
+    for p in layer.iterdir():
+        if p.name.endswith(".ko") and p.is_file() and not p.is_symlink():
+            locations[modname(p.name)].append(p)
+    inventory = {name: len(paths) for name, paths in locations.items()}
     if not inventory:
         raise ValueError("no packaged modules")
     builtins = {modname(row) for row in rows(layer / "modules.builtin")}
     graph = {}
     duplicates = set()
+    dep_rows = Counter()
+    dep_uses = Counter()
     for line in rows(layer / "modules.dep"):
         source, sep, dependencies = line.partition(":")
         if not sep:
             raise ValueError("missing modules.dep delimiter")
         module = modname(source.strip())
+        dep_rows[source.strip().rsplit("/", 1)[-1]] += 1
+        dep_uses.update(d.rsplit("/", 1)[-1] for d in dependencies.split())
         if module in graph:
             duplicates.add(module)
         graph.setdefault(module, set()).update(modname(d) for d in dependencies.split())
-    first = [modname(s) for s in rows(layer / "modules.load")]
-    late = [modname(s) for s in rows(layer / "k618_batch.load")]
+    first_rows = rows(layer / "modules.load")
+    late_rows = rows(layer / "k618_batch.load")
+    first = [modname(s) for s in first_rows]
+    late = [modname(s) for s in late_rows]
+    first_exact = Counter(s.rsplit("/", 1)[-1] for s in first_rows)
+    late_exact = Counter(s.rsplit("/", 1)[-1] for s in late_rows)
     if not first:
         raise ValueError("empty first-stage load list")
     roots = first + late
@@ -90,17 +134,20 @@ def inspect(layer, omissions=None):
         "stock_omissions": omitted,
         "builtin_providers_in_load_closure": sample(reached_builtins),
         "packaged_modules": len(inventory),
+        "packaged_module_files": sum(inventory.values()),
         "first_stage_entries": len(first),
         "second_stage_entries": len(late),
         "reachable_packaged_modules": len(reached),
         "duplicate_packaged_names": sample(k for k, v in inventory.items() if v > 1),
+        "duplicate_packaged_details": collision_details(locations, first_exact, late_exact,
+                                                        dep_rows, dep_uses),
         "duplicate_dep_rows": sample(duplicates),
         "duplicate_load_entries": sample(k for k, v in Counter(roots).items() if v > 1),
         "packaged_without_dep_row": sample(inventory.keys() - graph.keys()),
         "dep_rows_without_file": sample(graph.keys() - inventory.keys()),
         "missing_from_load_closure": sample(missing),
         "closure_dependencies_without_dep_row": sample(unlisted_dependencies),
-        "scope": "static packaged hard dependencies only; not CRC, signature or boot validation",
+        "scope": "normalized static dependencies; duplicate evidence names exact files, does not resolve binding; not CRC, signature or boot validation",
     }
 
 

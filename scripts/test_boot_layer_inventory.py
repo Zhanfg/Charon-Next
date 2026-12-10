@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +35,23 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(report["missing_from_load_closure"]["sample"], ["missing.ko"])
             self.assertEqual(report["duplicate_packaged_names"]["sample"], ["sched_walt.ko"])
             self.assertEqual(report["duplicate_dep_rows"]["sample"], ["close.ko"])
+
+    def test_duplicate_identity_preserves_raw_load_and_dep_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self.fixture(tmp, "k618_load.ko:\nclose.ko: /lib/modules/sched_walt.ko\n"
+                                  "sched-walt.ko:\nsched_walt.ko:\n")
+            (d / "sched-walt.ko").write_bytes(b"left")
+            (d / "sched_walt.ko").write_bytes(b"right")
+            (d / "modules.load").write_text("sched-walt.ko\n")
+            report = inspect(d)
+            self.assertEqual(report["packaged_module_files"], 4)
+            collisions = report["duplicate_packaged_details"]["sched_walt.ko"]
+            left, right = collisions["candidates"]
+            self.assertEqual(collisions["file_count"], 2)
+            self.assertEqual(left["sha256"], hashlib.sha256(b"left").hexdigest())
+            self.assertEqual(right["sha256"], hashlib.sha256(b"right").hexdigest())
+            self.assertEqual((left["first_stage_entries"], right["first_stage_entries"]), (1, 0))
+            self.assertEqual((left["dependency_references"], right["dependency_references"]), (0, 1))
 
     def test_no_path_escape_and_bounded_report(self):
         with self.assertRaises(ValueError):
