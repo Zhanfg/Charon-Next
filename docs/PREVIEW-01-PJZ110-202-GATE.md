@@ -28,14 +28,15 @@ Measured image hashes:
 - `boot-full.img`: `c3240b2b82c41b742144e127328525852299f9f07ebdffdae8f1e1701d37a2ed`.
 
 Both actual embedded initramfs layers match the full CI manifest at all 718
-module hashes, and all have structurally valid PKCS#7 trailers. Detached CMS
-checks on nine safety/bring-up modules (TMS, Oplus NFC, debug-regulator,
-selected PM8008, KGSL, Tuna clocks, WALT, sched-penalty and close-loop) passed
-on each image using the embedded candidate certificate only. A signed-module
-bit flip was rejected in each pass. Certificate SHA-256:
+module hashes, and both contain the same byte-identical module set. All 718
+unique module signatures passed independent detached CMS verification against
+the certificate embedded in the matching candidate kernel. The verifier
+disallowed embedded CMS certificates and did not use a system trust bundle.
+Independent TMS and KGSL bit-flip controls failed verification as expected.
+Certificate DER SHA-256:
 `03a6c14d901b02388976e09a56b632fb1da3846a54088d1e9419202ab49fdf62`.
-This proves consistency with the candidate kernel key, not OEM signing,
-device/AVB trust, or cryptographic verification of the other 709 modules.
+This proves candidate-local signing consistency, not OnePlus provenance,
+device acceptance, AVB trust or an unchanged stock vendor signature.
 
 CI inspected 40,950 staged versioned imports with zero reported mismatches or
 missing providers. Both profiles report no missing staged roots or dependency
