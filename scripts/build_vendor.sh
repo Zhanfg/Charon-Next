@@ -522,6 +522,7 @@ python3 -I "$REF/k618_fix618.py" "$P1/tree/vendor/oplus8850" | grep -v 'k618_fix
 python3 -I "$ROOT/scripts/vendor_fix618.py" "$P1/tree/vendor/oplus8850"
 if [ -d "$ROOT/src/msm8750/drivers" ]; then
 	mkdir -p "$P1/tree/msm8750" && cp -r "$ROOT/src/msm8750/drivers" "$P1/tree/msm8750/"
+	python3 -I "$ROOT/scripts/prepare_tms_kcompat.py" "$P1/tree/msm8750/drivers/nfc/thn31"
 	python3 -I "$REF/k618_fix618.py" "$P1/tree/msm8750" | grep -v 'k618_fix618: 0 files changed' || true
 	python3 -I "$ROOT/scripts/vendor_fix618.py" "$P1/tree/msm8750"
 	# The newer SoC include path wins for ordinary drivers; Tuna keeps its exact
