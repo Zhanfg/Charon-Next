@@ -14,6 +14,10 @@ on:
         description: Prepare sources and validate real Kconfig without building images
         type: boolean
         default: false
+      pjz110_202_experiment:
+        description: Offline PJZ110 .202 boot-profile experiment (not flashable)
+        type: boolean
+        default: false
       logger:
         description: Bring-up logger (RAM log, boot deadline, held restarts; tools/prep_common.sh)
         type: boolean
@@ -34,6 +38,8 @@ jobs:
       - name: Validate control scripts, workflows and source locks
         run: |
           python3 -m unittest discover -s preflight -v
+          python3 -m unittest discover -s scripts -p 'test_*pjz110*' -v
+          python3 -m unittest discover -s scripts -p 'test_mklists_collision.py' -v
           python3 preflight/runner.py --report preflight-evidence/static.json static --root .
       - uses: actions/upload-artifact@v4
         if: always()
@@ -53,6 +59,7 @@ jobs:
       CHARON_BUILD_KSU: '0'
       CCACHE_COMPILERCHECK: content
       CCACHE_COMPRESS: 'true' 
+      OP13_PJZ110_202_EXPERIMENT: ${{ inputs.pjz110_202_experiment && '1' || '0' }}
       OP13_LOGGER: ${{ inputs.logger && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -289,6 +296,9 @@ jobs:
           if [ -d out/boot/stage/rd-full/lib/modules ]; then
             (cd out/boot/stage/rd-full/lib/modules; find . -maxdepth 1 -type f -name '*.ko' -print0 | sort -z | xargs -0 -r sha256sum) > dist/logs/full-module-hashes.txt
           fi
+          if [ "${OP13_PJZ110_202_EXPERIMENT:-0}" = 1 ]; then
+            (cd dist; for img in boot.img boot-full.img; do [ ! -f "$img" ] || sha256sum "$img"; done) > dist/logs/pjz110-202-images.sha256
+          fi
           printf '%s\n' 'Research candidate only; no independent OnePlus 13 device acceptance. Do not flash.' > dist/DO_NOT_FLASH.txt
           (cd dist; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum) > dist/SHA256SUMS
           cp -r out/boot/stage/rd/lib/modules dist/layer-modules 2>/dev/null && rm -f dist/layer-modules/*.ko || true
@@ -296,11 +306,24 @@ jobs:
           du -sh dist/*
 
       - uses: actions/upload-artifact@v4
-        if: always() && !inputs.preflight_only
+        if: always() && !inputs.preflight_only && !inputs.pjz110_202_experiment
         with:
           name: charon-next-unvalidated-${{ github.run_number }}
           path: dist/
           retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always() && !inputs.preflight_only && inputs.pjz110_202_experiment
+        with:
+          name: charon-next-pjz110-202-NOT-FLASHABLE-${{ github.run_number }}
+          path: |
+            dist/DO_NOT_FLASH.txt
+            dist/boot.img
+            dist/boot-full.img
+            dist/logs/
+            dist/layer-modules/
+          retention-days: 7
+          if-no-files-found: warn
 
       # The build steps above go on after a failure (continue-on-error), so the rest still builds and
       # the logs are uploaded -- which alone marks the run green whatever failed (run 46434057203:

@@ -72,7 +72,13 @@ def main(argv):
     bringup = {canon(l) for l in open(bh) if l.strip() and not l.startswith("#")} if os.path.isfile(bh) else set()
     held_full = (new & bringup) if not hold else set()
     late_names = set(LATE) | new
-    have = {canon(f): f for f in os.listdir(rd) if f.endswith(".ko")}
+    by_identity = {}
+    for filename in sorted(os.listdir(rd)):
+        if filename.endswith(".ko"):
+            by_identity.setdefault(canon(filename), []).append(filename)
+    # Deterministic traversal for diagnostics only. Active ambiguities fail
+    # before writing any boot list.
+    have = {identity: names[0] for identity, names in by_identity.items()}
     blocked = {canon(line.split()[1]) for line in read_list(f"{stock}/modules.blocklist")
                if line.startswith("blocklist ")}
     deps = {}
@@ -143,6 +149,15 @@ def main(argv):
                 ordered.insert(pos[name], m)
             else:
                 ordered.insert(pos[before], m)	# right after it (one place up since the pop)
+
+    active = {canon(name) for name in in_init | set(ordered)} | {"k618_load"}
+    collisions = [(identity, names) for identity, names in sorted(by_identity.items())
+                  if identity in active and len(names) > 1]
+    if collisions:
+        for identity, names in collisions:
+            print(f"mklists: unresolved active module identity {identity}: {', '.join(names)}",
+                  file=sys.stderr)
+        return 2
 
     init_list = first + ["k618_load.ko"]
     for name in ("modules.load", "modules.load.recovery", "modules.load.charger"):

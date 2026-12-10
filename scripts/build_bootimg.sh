@@ -20,6 +20,8 @@ ST=$ROOT/device/op13/stock
 REL=$(cat "$O/include/config/kernel.release")
 # the bring-up logger (tools/prep_common.sh): its command line and module set with OP13_LOGGER=1 only
 LOGGER=${OP13_LOGGER:-0}
+PJZ202=${OP13_PJZ110_202_EXPERIMENT:-0}
+case "$PJZ202" in 0|1) ;; *) echo "unexpected .202 profile selector"; exit 1;; esac
 # The reference's own boot options (tools/ak3/anykernel-618.sh), where they are not Xiaomi's: an oops
 # in a driver is not a panic, the vendor's per-task area in task_struct (GKI sizes it at boot), no
 # console on the debug UART, proxy execution off, Qualcomm's CMA use.
@@ -125,6 +127,9 @@ while read -r f; do
 	cp "$f" "$K/" && gki_n=$((gki_n + 1))
 done < <(find "$ROOT/out/gki-staging" -name '*.ko')
 echo "build_bootimg: $vendor_n vendor modules, $gki_n of the kernel's own"
+if [ "$PJZ202" = 1 ]; then
+	python3 -I "$ROOT/scripts/stage-pjz110-202-boot.py" "$K" > "$B/pjz110-202-provider.txt"
+fi
 
 # the kernel's built-in module lists: modprobe takes a dependency on a built-in driver as met
 cp "$O/modules.builtin" "$O/modules.builtin.modinfo" "$T/mods/lib/modules/$REL/"
@@ -139,6 +144,15 @@ cat "$ROOT/out/vendormods.list" "$ROOT/out/waltmods.list" "$ROOT/out/soc-forced.
 NEW_BOOT=$B/vendormods-held.list
 grep -vxF -f <(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$ROOT/device/op13/boot-load.txt" 2>/dev/null) "$NEW" > "$NEW_BOOT" \
 	|| cp "$NEW" "$NEW_BOOT"
+NEW_FULL=$NEW
+if [ "$PJZ202" = 1 ]; then
+	NEW_FULL=$B/vendormods-pjz110-202-full.txt
+	NEW_STOCK_BOOT=$B/vendormods-pjz110-202-boot.txt
+	# These early modules must follow the observed normal stock phase, not the vendor bring-up hold list.
+	sed -E '/^(tms[-_]device[-_]modules|oplus[-_]nfc|debug[-_]regulator)(\.ko)?$/d' "$NEW" > "$NEW_FULL"
+	sed -E '/^(tms[-_]device[-_]modules|oplus[-_]nfc|debug[-_]regulator|qcom[-_]pm8008[-_]regulator)(\.ko)?$/d' "$NEW_BOOT" > "$NEW_STOCK_BOOT"
+	NEW_BOOT=$NEW_STOCK_BOOT
+fi
 for try in 1 2 3 4; do
 	rm -rf "$T/rd/lib/modules" && mkdir -p "$T/rd/lib/modules"
 	depmod -b "$T/mods" -F "$O/System.map" -e "$REL" 2> "$B/depmod.err" || true
@@ -181,7 +195,11 @@ done
 # init cannot cost the boot test.
 cp -a "$T/rd" "$T/rd-full"
 mkdir -p "$B/full"
-python3 -I "$ROOT/scripts/mklists.py" "$T/rd-full/lib/modules" "$ST" "$B/full" "$NEW"
+python3 -I "$ROOT/scripts/mklists.py" "$T/rd-full/lib/modules" "$ST" "$B/full" "$NEW_FULL"
+if [ "$PJZ202" = 1 ]; then
+	python3 -I "$ROOT/scripts/audit-pjz110-202-boot.py" "$T/rd/lib/modules" > "$B/pjz110-202-normal-audit.txt"
+	python3 -I "$ROOT/scripts/audit-pjz110-202-boot.py" "$T/rd-full/lib/modules" > "$B/pjz110-202-full-audit.txt"
+fi
 
 # the layer, built into the kernel: INITRAMFS_SOURCE set and the Image relinked (INITRAMFS_FORCE
 # stays off, or the phone's own ramdisks would not be unpacked at all)
