@@ -52,6 +52,23 @@ if "msm8750" in SEARCH and tms in wanted and tms not in have:
 		     "ese/ese_common", "ese/ese_driver"):
 		if not os.path.isfile(os.path.join(TREE, tms_dir, part + ".c")):
 			sys.exit("stock TMS NFC/eSE source missing: " + part)
+	# The stock driver consumes get_nfc_id; SM8850's same-name module
+	# does not export it. Force the audited paired SM8750 provider first.
+	nfc = "oplus_nfc"
+	nfc_dir = "msm8750/drivers/nfc/oplus_nfc"
+	if nfc in have:
+		sys.exit("cannot verify the origin of an already staged oplus_nfc.ko")
+	nfc_make = os.path.join(TREE, nfc_dir, "Makefile")
+	nfc_src = os.path.join(TREE, nfc_dir, "oplus_nfc.c")
+	if not all(os.path.isfile(f) for f in (nfc_make, nfc_src)):
+		sys.exit("stock TMS NFC identity provider source missing")
+	with open(nfc_make, encoding="utf-8") as fp:
+		if not re.search(r"^obj-\$\(CONFIG_OPLUS_NFC\)\s*\+=\s*oplus_nfc\.o\s*$", fp.read(), re.M):
+			sys.exit("stock NFC identity provider target changed")
+	with open(nfc_src, encoding="utf-8") as fp:
+		if not re.search(r"^EXPORT_SYMBOL\(get_nfc_id\);\s*$", fp.read(), re.M):
+			sys.exit("stock NFC identity provider no longer exports get_nfc_id")
+	found[nfc] = (nfc_dir, "CONFIG_OPLUS_NFC")
 	found[tms] = (tms_dir, "")
 for s in SEARCH:
 	for dp, ds, fs in os.walk(os.path.join(TREE, s)):

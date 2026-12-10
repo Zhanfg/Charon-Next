@@ -371,5 +371,14 @@ jobs:
           fi
           [ -s dist/logs/full-module-hashes.txt ] || fail=1
           grep -Eq '[[:space:]]+\./tms_device_modules[.]ko$' dist/logs/full-module-hashes.txt || { echo "::error::stock TMS NFC/eSE missing from the boot layer"; fail=1; }
+          nfc_layer=out/boot/stage/rd-full/lib/modules
+          if ! modprobe --show-exports "$nfc_layer/oplus_nfc.ko" | awk '$2 == "get_nfc_id" { found=1 } END { exit !found }'; then
+            echo "::error::boot-layer oplus_nfc.ko does not export the stock get_nfc_id"
+            fail=1
+          fi
+          if ! modinfo -F depends "$nfc_layer/tms_device_modules.ko" | tr ',' '\n' | grep -Fxq oplus_nfc; then
+            echo "::error::boot-layer TMS is not linked to the oplus_nfc provider"
+            fail=1
+          fi
           [ -z "$fail" ] && echo "every step built; boot-full.img is there"
           [ -z "$fail" ]
