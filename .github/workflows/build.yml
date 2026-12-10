@@ -370,9 +370,6 @@ jobs:
             [ "$(stat -c %s dist/boot-full.img)" -le 100663296 ] || fail=1
           fi
           [ -s dist/logs/full-module-hashes.txt ] || fail=1
-          grep -Eq '[[:space:]]+\./tms_device_modules[.]ko
-          [ -z "$fail" ] && echo "every step built; boot-full.img is there"
-          [ -z "$fail" ]
- dist/logs/full-module-hashes.txt || { echo "::error::stock TMS NFC/eSE missing from the boot layer"; fail=1; }
+          grep -Eq '[[:space:]]+\./tms_device_modules[.]ko$' dist/logs/full-module-hashes.txt || { echo "::error::stock TMS NFC/eSE missing from the boot layer"; fail=1; }
           [ -z "$fail" ] && echo "every step built; boot-full.img is there"
           [ -z "$fail" ]
