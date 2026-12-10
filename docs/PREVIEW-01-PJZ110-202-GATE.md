@@ -79,3 +79,19 @@ that a restore package is already present on the user's workstation. Keep
 same-version stock material available, preserve verified boot, change no
 unrelated partition, and do not initiate a trial while device trust or the
 recovery path remains unverified.
+
+For the byte check, use the Linux-host verifier against a real local folder
+containing the three **unmodified stock images** from the exact full OTA:
+
+```sh
+python3 scripts/verify-pjz110-202-stock-recovery.py /path/to/extracted-stock
+```
+
+It compares all three exact filenames, lengths, Android header kinds and
+SHA-256 against the measured stock data. It does not run adb, fastboot or
+any recovery command. Passing means the local files are exact; it never
+checks the connected phone, signs an image or writes a partition. Do not
+rename a development boot image or substitute a different firmware build.
+A host fixture verifies that modified, missing, truncated, symlinked and
+non-regular inputs cannot pass. Stock bytes need not be fetched again to
+verify the persistent manifest.
