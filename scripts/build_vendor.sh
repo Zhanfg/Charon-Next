@@ -35,6 +35,23 @@ LOG=$ROOT/out/vendor-log
 ST=$ROOT/device/op13/stock
 [ -f "$S/Module.symvers" ] || { echo "build_vendor: build the SoC modules first"; exit 1; }
 rm -rf "$W" "$OUTM" "$LOG" && mkdir -p "$W" "$OUTM" "$LOG"
+vendor_timing=$LOG/stages.tsv
+vendor_start=$SECONDS
+vendor_stage=setup
+vendor_stage_start=$vendor_start
+printf 'phase\tstatus\telapsed_seconds\ttotal_seconds\n' > "$vendor_timing"
+mark_vendor_stage() {
+	local status=$1
+	printf '%s\t%s\t%s\t%s\n' "$vendor_stage" "$status" \
+		"$((SECONDS - vendor_stage_start))" "$((SECONDS - vendor_start))" >> "$vendor_timing"
+}
+next_vendor_stage() {
+	mark_vendor_stage "${2:-0}"
+	vendor_stage=$1
+	vendor_stage_start=$SECONDS
+	printf 'build_vendor: start %s at +%ss\n' "$vendor_stage" "$((SECONDS - vendor_start))"
+}
+trap 'vendor_rc=$?; mark_vendor_stage "$vendor_rc"; exit "$vendor_rc"' EXIT
 # one make jobserver for the module builds that run side by side (fd 9, $J tokens): a module builds
 # with as many CPUs as are free -- with -j1 each, the big ones (Wi-Fi) compiled one file at a time
 # after the rest were done (~11 min of run 45427714881)
@@ -484,6 +501,7 @@ retry_round() {
 
 # pass 1: the OnePlus 13's own 6.6 tree, with Qualcomm's touch-drivers, the NFC drivers of the
 # SM8850 release and the OnePlus 13 vendor kernel's driver directories
+next_vendor_stage op13-prepare
 P1=$W/op13
 prepare "$P1" "$ROOT/src/mods8750"
 if [ -d "$ROOT/src/touch-drivers" ]; then
@@ -504,9 +522,16 @@ python3 -I "$REF/k618_fix618.py" "$P1/tree/vendor/oplus8850" | grep -v 'k618_fix
 python3 -I "$ROOT/scripts/vendor_fix618.py" "$P1/tree/vendor/oplus8850"
 if [ -d "$ROOT/src/msm8750/drivers" ]; then
 	mkdir -p "$P1/tree/msm8750" && cp -r "$ROOT/src/msm8750/drivers" "$P1/tree/msm8750/"
+	python3 -I "$ROOT/scripts/prepare_tms_kcompat.py" "$P1/tree/msm8750/drivers/nfc/thn31"
 	python3 -I "$REF/k618_fix618.py" "$P1/tree/msm8750" | grep -v 'k618_fix618: 0 files changed' || true
 	python3 -I "$ROOT/scripts/vendor_fix618.py" "$P1/tree/msm8750"
+	# The newer SoC include path wins for ordinary drivers; Tuna keeps its exact
+	# SM8750 binding locally so no other driver or DT consumer is changed.
+	python3 -I "$ROOT/scripts/prepare_tuna_binding.py" \
+		"$P1/tree/msm8750/drivers/clk/qcom/tcsrcc-tuna.c" \
+		"$ROOT/src/msm8750/include/dt-bindings/clock/qcom,tcsrcc-sun.h"
 fi
+next_vendor_stage op13-build
 build "$P1" "$ST/first_stage.load:$ST/vendor_dlkm.load:$ST/system_dlkm.load" \
 	vendor/oplus vendor/st vendor/nxp vendor/oplus8850 vendor/qcom/opensource msm8750
 
@@ -549,6 +574,7 @@ else
 fi
 
 # pass 2: what is still missing, from OnePlus' 6.12 tree for the OnePlus 15
+next_vendor_stage op15-fallback
 n=$(still_wanted "$W/wanted2.txt")
 echo "build_vendor: pass 1 built $ok; $n still wanted, from the OnePlus 15's 6.12 tree" | tee -a "$LOG/summary.txt"
 if [ "$n" -gt 0 ]; then
@@ -561,9 +587,16 @@ fi
 # OnePlus' scheduler modules, built by now, and what is still to be tried below links against it --
 # OnePlus' schedinfo (walt_rq; a second chance) and the SoC's hung_task_enh and cpu_mpam (WALT's task
 # data; late SoC modules). Its modules are in out/waltmods; one that does not build is left out.
-set +e
-bash "$ROOT/scripts/build_walt.sh" > "$LOG/walt.txt" 2>&1
-set -e
+next_vendor_stage walt
+walt_rc=0
+bash "$ROOT/scripts/build_walt.sh" > "$LOG/walt.txt" 2>&1 || walt_rc=$?
+walt_gate_rc=0
+python3 -I "$ROOT/scripts/vendor_walt_gate.py" "$walt_rc" "$ROOT/out/waltmods" \
+    --kernel-release-file "$O/include/config/kernel.release" \
+	> "$LOG/walt-gate.json" || walt_gate_rc=$?
+if [ "$walt_gate_rc" -ne 0 ]; then
+	echo "build_vendor: WALT failed build or inventory checks (walt-gate.json)" | tee -a "$LOG/summary.txt"
+fi
 grep '^build_walt: ' "$LOG/walt.txt" | tee -a "$LOG/summary.txt" || true
 WSYMS=
 [ -f "$ROOT/out/waltmods/sched-walt.ko" ] && WSYMS=$(find "$ROOT/out/walt" -name Module.symvers | tr '\n' ' ')
@@ -579,6 +612,7 @@ fi
 # register_hboost_event_notifier, which the flash LEDs and qcom-hv-haptics use) -- built before
 # OnePlus' existed. Each dropped one that is still wanted is tried once more, alone, against
 # everything built by now (its objects in out/soc-late, the SoC tree's own Kbuild put back after).
+next_vendor_stage soc-late "$walt_gate_rc"
 still_wanted "$W/wanted-late.txt" > /dev/null
 # SoC modules that need WALT itself, not its stubs (struct walt_task_struct)
 WALT_USERS="hung_task_enh cpu_mpam"
@@ -626,6 +660,7 @@ fi
 # register_hboost_event_notifier -- or one built in the other pass: file_read_record and
 # mm_osvelte's oplus_read_mm_config), and modules left out for a dependency that is built now.
 # Twice: one built here can complete another.
+next_vendor_stage dependency-retries
 LATE=$(find "$ROOT/out/soc-late" -name Module.symvers 2>/dev/null | tr '\n' ' ')
 SYMS="$SYMS $LATE"
 for round in 1 2; do
@@ -633,6 +668,7 @@ for round in 1 2; do
 	[ "$again" -eq 1 ] || break
 done
 
+next_vendor_stage inventory
 n=$(still_wanted "$LOG/failed.txt")
 # the scheduler group's members held out of pass 2 and still not built
 for m in $(cat "$W/sg-held.txt"); do
@@ -640,4 +676,6 @@ for m in $(cat "$W/sg-held.txt"); do
 done
 ls "$OUTM" | sed 's/\.ko$//' > "$ROOT/out/vendormods.list"
 echo "build_vendor: built $ok; not built: $n (failed.txt)" | tee -a "$LOG/summary.txt"
-[ "$n" -eq 0 ]
+if [ "$n" -ne 0 ] || [ "$walt_gate_rc" -ne 0 ]; then
+	exit 1
+fi

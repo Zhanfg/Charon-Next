@@ -40,6 +40,9 @@ jobs:
           python3 -m unittest discover -s preflight -v
           python3 -m unittest discover -s scripts -p 'test_*pjz110*' -v
           python3 -m unittest discover -s scripts -p 'test_mklists_collision.py' -v
+          python3 -m unittest discover -s scripts -p test_vendor_walt_gate.py -v
+          python3 -m unittest discover -s scripts -p test_boot_layer_inventory.py -v
+          python3 -m unittest discover -s scripts -p test_vendor_mkplan.py -v
           python3 preflight/runner.py --report preflight-evidence/static.json static --root .
       - uses: actions/upload-artifact@v4
         if: always()
@@ -305,6 +308,48 @@ jobs:
           echo "soc modules: $(ls dist/soc/*.ko 2>/dev/null | wc -l), techpack modules: $(ls dist/tp/*.ko 2>/dev/null | wc -l)"
           du -sh dist/*
 
+      - name: Prepare compact build evidence
+        if: always() && !inputs.preflight_only
+        run: |
+          set -euo pipefail
+          mkdir -p compact-evidence
+          for p in SHA256SUMS gki/.config gki/kernel.release logs/toolchain-identity.txt logs/full-module-hashes.txt logs/vendor-log/walt-gate.json logs/vendor-log/stages.tsv; do
+            case "$p" in gki/.config) name=gki.config;; *) name="${p##*/}";; esac
+            f="dist/$p"
+            if [[ -f "$f" && ! -L "$f" ]] && [[ "$(realpath "$f")" == "$PWD/dist/"* ]] && [[ "$(stat -c %s "$f")" -le 2097152 ]] && iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1; then
+              cp -- "$f" "compact-evidence/$name"
+            fi
+          done
+          printf 'control_sha=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > compact-evidence/ci-identity.txt
+          for flavor in rd rd-full; do
+            layer="out/boot/stage/$flavor/lib/modules"
+            if [[ -d "$layer" ]]; then
+              audit_status=0
+              omission_dir="out/boot"
+              [[ "$flavor" != rd-full ]] || omission_dir="out/boot/full"
+              omission_args=()
+              if [[ -f "$omission_dir/first-stage-missing.txt" && -f "$omission_dir/second-stage-missing.txt" ]]; then
+                omission_args=(--stock-omissions "$omission_dir")
+              fi
+              python3 -I scripts/boot_layer_inventory.py "$layer" "${omission_args[@]}" > "compact-evidence/$flavor-modules.json" || audit_status=$?
+              printf '%s\t%s\n' "$flavor" "$audit_status" >> compact-evidence/module-audit-status.tsv
+            fi
+          done
+          for p in boot.img boot-full.img gki/Image; do
+            f="dist/$p"
+            if [[ -f "$f" && ! -L "$f" ]] && [[ "$(realpath "$f")" == "$PWD/dist/"* ]]; then
+              printf '%s\t%s\n' "$p" "$(stat -c %s "$f")" >> compact-evidence/output-sizes.tsv
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always() && !inputs.preflight_only
+        with:
+          name: charon-next-evidence-${{ github.run_number }}
+          path: compact-evidence/
+          retention-days: 14
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         if: always() && !inputs.preflight_only && !inputs.pjz110_202_experiment
         with:
@@ -348,5 +393,15 @@ jobs:
             [ "$(stat -c %s dist/boot-full.img)" -le 100663296 ] || fail=1
           fi
           [ -s dist/logs/full-module-hashes.txt ] || fail=1
+          grep -Eq '[[:space:]]+\./tms_device_modules[.]ko$' dist/logs/full-module-hashes.txt || { echo "::error::stock TMS NFC/eSE missing from the boot layer"; fail=1; }
+          nfc_layer=out/boot/stage/rd-full/lib/modules
+          if ! modprobe --show-exports "$nfc_layer/oplus_nfc.ko" | awk '$2 == "get_nfc_id" { found=1 } END { exit !found }'; then
+            echo "::error::boot-layer oplus_nfc.ko does not export the stock get_nfc_id"
+            fail=1
+          fi
+          if ! modinfo -F depends "$nfc_layer/tms_device_modules.ko" | tr ',' '\n' | grep -Fxq oplus_nfc; then
+            echo "::error::boot-layer TMS is not linked to the oplus_nfc provider"
+            fail=1
+          fi
           [ -z "$fail" ] && echo "every step built; boot-full.img is there"
           [ -z "$fail" ]

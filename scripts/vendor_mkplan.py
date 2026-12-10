@@ -33,6 +33,43 @@ for d in HAVE.split(":"):
 		have |= {norm(x) for x in os.listdir(d) if x.endswith(".ko")}
 
 found = {}		# module -> (dir, option)
+# The pinned stock SM8750 thn31 Makefile computes obj-$(TMS_DEVICES)
+# from two config symbols. The generic direct-obj parser cannot infer it.
+# Only plan it when a stock load list requires it and no module supplies it.
+tms = "tms_device_modules"
+tms_dir = "msm8750/drivers/nfc/thn31"
+tms_opts = {"CONFIG_TMS_NFC_DEVICE", "CONFIG_TMS_ESE_DEVICE"}
+if "msm8750" in SEARCH and tms in wanted and tms not in have:
+	tms_makefile = os.path.join(TREE, tms_dir, "Makefile")
+	if not os.path.isfile(tms_makefile):
+		sys.exit("stock TMS NFC/eSE Makefile missing")
+	with open(tms_makefile, encoding="utf-8") as fp:
+		tms_make = fp.read()
+	if not re.search(r"^obj-\$\(TMS_DEVICES\)\s*\+=\s*tms_device_modules\.o\s*$", tms_make, re.M):
+		sys.exit("stock TMS NFC/eSE target changed; re-audit source and config")
+	for part in ("tms_common", "debuger/debuger", "debuger/logger",
+		     "debuger/checker", "nfc/nfc_common", "nfc/nfc_driver",
+		     "ese/ese_common", "ese/ese_driver"):
+		if not os.path.isfile(os.path.join(TREE, tms_dir, part + ".c")):
+			sys.exit("stock TMS NFC/eSE source missing: " + part)
+	# The stock driver consumes get_nfc_id; SM8850's same-name module
+	# does not export it. Force the audited paired SM8750 provider first.
+	nfc = "oplus_nfc"
+	nfc_dir = "msm8750/drivers/nfc/oplus_nfc"
+	if nfc in have:
+		sys.exit("cannot verify the origin of an already staged oplus_nfc.ko")
+	nfc_make = os.path.join(TREE, nfc_dir, "Makefile")
+	nfc_src = os.path.join(TREE, nfc_dir, "oplus_nfc.c")
+	if not all(os.path.isfile(f) for f in (nfc_make, nfc_src)):
+		sys.exit("stock TMS NFC identity provider source missing")
+	with open(nfc_make, encoding="utf-8") as fp:
+		if not re.search(r"^obj-\$\(CONFIG_OPLUS_NFC\)\s*\+=\s*oplus_nfc\.o\s*$", fp.read(), re.M):
+			sys.exit("stock NFC identity provider target changed")
+	with open(nfc_src, encoding="utf-8") as fp:
+		if not re.search(r"^EXPORT_SYMBOL\(get_nfc_id\);\s*$", fp.read(), re.M):
+			sys.exit("stock NFC identity provider no longer exports get_nfc_id")
+	found[nfc] = (nfc_dir, "CONFIG_OPLUS_NFC")
+	found[tms] = (tms_dir, "")
 for s in SEARCH:
 	for dp, ds, fs in os.walk(os.path.join(TREE, s)):
 		ds[:] = sorted(x for x in ds if not x.startswith("."))
@@ -55,6 +92,8 @@ for n, (d, opt) in sorted(found.items()):
 	e = bydir.setdefault(d, [set(), []])
 	if opt:
 		e[0].add(opt)
+	if n == tms and d == tms_dir:
+		e[0].update(tms_opts)
 	e[1].append(n)
 	# the options of the module's own parts too ("<name>-$(CONFIG_X) += part.o"): oplus_haptic's
 	# Awinic and SI drivers (CONFIG_AW_HAPTIC, CONFIG_SIH_HAPTIC) -- left out, its core alone did not link
