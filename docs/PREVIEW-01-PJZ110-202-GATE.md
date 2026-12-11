@@ -95,3 +95,19 @@ rename a development boot image or substitute a different firmware build.
 A host fixture verifies that modified, missing, truncated, symlinked and
 non-regular inputs cannot pass. Stock bytes need not be fetched again to
 verify the persistent manifest.
+
+### Exact stock .202 device-tree inventory (offline)
+
+A bounded replay of the previously verified OTA reconstructed only `vendor_boot`
+and `dtbo`. Both independently pinned partition hashes matched. All 13 base
+DTB and 6 DTBO hashes also matched the first full-OTA review. The four raw
+`qcom,sun` roots are candidate SoC base trees, not a device-specific selection.
+The raw base and overlay inventory has no exact legacy OEM
+`qcom,pm8008-chip`, `qcom,pm8008-regulator`, or `qcom,pm8010-regulator`
+compatible. Each overlay has the previously observed Oplus NFC and ST54
+compatibles, but stored overlays are not a runtime probe.
+
+Keep the measured stock-compatible underscore module selection and sequencing.
+These static results neither justify dropping that driver nor replacing it with
+the hyphenated provider. A device-selected merged tree and proof of runtime
+binding remain outstanding. This does not alter the NOT-FLASHABLE status.
